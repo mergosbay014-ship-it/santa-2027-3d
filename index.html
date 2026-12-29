@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <title>Santa 2027 — Realistic 3D Winter Village</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./lib/three/build/three.module.min.js",
+      "three/addons/": "./lib/three/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Loading & Welcome Screen -->
+  <div id="loading-screen">
+    <div class="glass-card hero-card">
+      <div class="hero-badge">✦ 2027 MAXSUS QISHKI DUNYO ✦</div>
+      <h1>SANTA 2027 <span>3D</span></h1>
+      <p class="hero-sub">Qorli tog‘lar orasidagi shinam qishloqning 21 ta uyiga chang‘idagi sovg‘alarni yetkazib bering, muzlagan hovuzda sirpaning va Yangi Yil bayramini qarshi oling!</p>
+      <div class="progress-wrap">
+        <div id="load-bar"></div>
+      </div>
+      <div id="load-status">3D dunyo, PBR shaderlar va modellar tayyorlanmoqda…</div>
+      <button id="start-btn" class="primary-btn">O‘YINNI BOSHLASH</button>
+      <div class="key-grid">
+        <span><b>WASD</b> yurish</span>
+        <span><b>Shift</b> tez yurish</span>
+        <span><b>Chap tugma</b> sovg‘a olish / qor otish</span>
+        <span><b>E (ushlab)</b> sovg‘a qo‘yish</span>
+        <span><b>F (ushlab)</b> qor olish</span>
+        <span><b>N / Ctrl+N</b> 1 / 3-shaxs</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Minimal In-Game HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="hud-pill gift-pill">
+        <span class="ico">🎁</span>
+        <span id="gift-counter">0/21</span>
+      </div>
+      <div class="hud-pill cookie-pill" id="cookie-pill">
+        <span class="ico">🍪</span>
+        <span id="cookie-counter">0</span>
+      </div>
+      <div class="hud-pill status-pill">
+        <span id="held-badge">Sovg‘a: Yo‘q</span>
+        <span class="sep">•</span>
+        <span id="sleigh-left">Chang‘ida: 21</span>
+      </div>
+      <div class="hud-actions">
+        <button id="cam-btn" class="icon-btn" title="Kamera: 1/3-shaxs (N / Ctrl+N)">👁 <span id="cam-label">3-shaxs</span></button>
+        <button id="music-btn" class="icon-btn" title="Musiqa (M)">🔊</button>
+        <button id="help-btn" class="icon-btn pc-only" title="Boshqaruv (H)">?</button>
+      </div>
+    </div>
+
+    <!-- Subtle Floating Notification Toast -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Cookie Reward Popup -->
+    <div id="cookie-pop" class="cookie-pop hidden">+1 🍪 Santa pechenyesi!</div>
+
+    <!-- Dynamic Surface Indicator (shows gently on ice pond!) -->
+    <div id="surface-badge" class="surface-badge hidden">🧊 Muzlagan hovuz — sirpaning!</div>
+
+    <!-- Crosshair (centered, subtle glow) -->
+    <div id="crosshair"></div>
+
+    <!-- Contextual Action Prompt + Radial Hold Progress Ring -->
+    <div id="action-prompt" class="action-prompt hidden">
+      <svg class="ring-svg" viewBox="0 0 64 64">
+        <circle class="ring-bg" cx="32" cy="32" r="27" />
+        <circle id="ring-fg" class="ring-fg" cx="32" cy="32" r="27" />
+      </svg>
+      <div id="prompt-text">E ni bosib turing</div>
+    </div>
+
+    <!-- Direction Compass Hint -->
+    <div id="guide-pill" class="guide-pill">
+      <span id="guide-arrow">▲</span>
+      <span id="guide-text">Chang‘idan sovg‘a oling</span>
+    </div>
+
+    <!-- PC Minimal Key Legend (collapsible via H) -->
+    <div id="pc-help" class="pc-help pc-only hidden">
+      <div><kbd>WASD</kbd> Yurish &nbsp;|&nbsp; <kbd>Shift</kbd> Yugurish</div>
+      <div><kbd>Chap tugma</kbd> Sovg‘a olish / Qor otish</div>
+      <div><kbd>E</kbd> (ushlab turing) Eshik oldida sovg‘a qo‘yish</div>
+      <div><kbd>F</kbd> (ushlab turing) Qorga qarab qor olish</div>
+      <div><kbd>N</kbd> / <kbd>Ctrl+N</kbd> 1-shaxs ↔ 3-shaxs</div>
+      <div><kbd>M</kbd> Musiqa &nbsp;|&nbsp; <kbd>H</kbd> Yordam</div>
+    </div>
+
+    <!-- Mobile-Only Touch Controls (NEVER shown on PC!) -->
+    <div id="mobile-controls" class="mobile-only hidden">
+      <div id="joystick-zone">
+        <div id="joystick-base">
+          <div id="joystick-knob"></div>
+        </div>
+      </div>
+      <div id="touch-look-zone"></div>
+      <div class="mob-btns">
+        <button id="mob-pickup" class="mob-btn hidden">🎁<span>Olish</span></button>
+        <button id="mob-place" class="mob-btn accent hidden">✋<span>Qo‘yish</span></button>
+        <button id="mob-scoop" class="mob-btn">❄️<span>Qor olish</span></button>
+        <button id="mob-throw" class="mob-btn warn hidden">🎯<span>Otish</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2027 Grand Celebration Modal -->
+  <div id="finale-screen" class="hidden">
+    <div class="glass-card finale-card">
+      <div class="finale-year">✦ 2027 ✦</div>
+      <h2>Yangi 2027-Yil Bilan<br />Tabriklaymiz!</h2>
+      <p>Qorbobo barcha 21 ta uyga sovg‘alarni muvaffaqiyatli yetkazib berdi! Qalbingiz qor kabi pok, uyingiz chiroqlar kabi iliq va yilingiz mo‘jizalarga boy bo‘lsin!</p>
+      <div class="stats-row">
+        <div class="stat"><b id="stat-gifts">21/21</b><span>Sovg‘alar</span></div>
+        <div class="stat"><b id="stat-cookies">21</b><span>Pechenye</span></div>
+        <div class="stat"><b id="stat-time">00:00</b><span>Vaqt</span></div>
+        <div class="stat"><b id="stat-snow">0</b><span>Qor otilgan</span></div>
+      </div>
+      <button id="replay-btn" class="primary-btn">YANA O‘YNASH</button>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
