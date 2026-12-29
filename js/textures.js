@@ -80,7 +80,7 @@ function heightToNormalCanvas(heights, size, strength = 2.5) {
   return c;
 }
 
-function finishTex(canvas, isColor = true, repeatX = 1, repeatY = 1, aniso = 8) {
+function finishTex(canvas, isColor = true, repeatX = 1, repeatY = 1, aniso = 4) {
   const t = new THREE.CanvasTexture(canvas);
   t.wrapS = THREE.RepeatWrapping;
   t.wrapT = THREE.RepeatWrapping;

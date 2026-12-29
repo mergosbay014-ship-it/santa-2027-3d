@@ -308,18 +308,13 @@ function buildRealisticReindeer(isRudolph = false) {
   muzzle.castShadow = true;
   headPivot.add(muzzle);
 
-  // Nose (Rudolph gets warm glowing red nose!)
+  // Nose (Rudolph gets warm glowing emissive red nose — blooms crisply at 0 GPU light cost!)
   const noseMat = isRudolph
     ? new THREE.MeshStandardMaterial({ color: 0xff2b33, emissive: 0xff2228, emissiveIntensity: 3.4, roughness: 0.2 })
     : new THREE.MeshStandardMaterial({ color: 0x1b1512, roughness: 0.35 });
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(isRudolph ? 0.072 : 0.056, 10, 8), noseMat);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(isRudolph ? 0.072 : 0.056, 8, 7), noseMat);
   nose.position.set(-0.88, 0.49, 0);
   headPivot.add(nose);
-  if (isRudolph) {
-    const rLight = new THREE.PointLight(0xff3338, 6.5, 8, 1.5);
-    rLight.position.set(-0.98, 0.52, 0);
-    headPivot.add(rLight);
-  }
 
   // Glossy dark eyes + SSS ears + richly branched antlers
   const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0e0e10, roughness: 0.08, metalness: 0.4 });
@@ -412,10 +407,11 @@ function buildProceduralRealisticCar(bodyColor = 0x1c2838) {
     clearcoatRoughness: 0.06,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x162432,
-    metalness: 0.1,
-    roughness: 0.08,
-    transmission: 0.15,
+    color: 0x152230,
+    metalness: 0.45,
+    roughness: 0.06,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
     reflectivity: 0.95,
   });
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.5 });
@@ -505,15 +501,7 @@ function attachCarLights(carGroup, volumetricMats) {
     carGroup.add(tl);
   }
 
-  // Real subtle headlight fill ahead of car
-  const frontLight = new THREE.SpotLight(0xfff0cc, 14, 22, 0.5, 0.65, 1.4);
-  frontLight.position.set(0, 0.8, 2.1);
-  const target = new THREE.Object3D();
-  target.position.set(0, 0.2, 10.5);
-  carGroup.add(target);
-  frontLight.target = target;
-  carGroup.add(frontLight);
-
+  // Volumetric headlight cones + glowing headlamp/taillight lenses (0 dynamic SpotLight GPU cost!)
   carGroup.userData.tailMat = tailMat;
 }
 
@@ -543,10 +531,14 @@ export function createEntities(scene, world, onProgress) {
     return t;
   };
 
-  // Load user's REAL Santa.fbx + PBR Normal/BaseMap textures!
-  const santaLoader = new FBXLoader();
-  santaLoader.setResourcePath('assets/santa/textures/');
-  santaLoader.load(
+  // Load user's REAL Santa.fbx ONLY on demand (45 MB + 26 MB PNG causes browser freezes on weak PCs/phones!)
+  let santaFbxRequested = false;
+  function loadHighPolySanta() {
+    if (santaFbxRequested) return;
+    santaFbxRequested = true;
+    const santaLoader = new FBXLoader();
+    santaLoader.setResourcePath('assets/santa/textures/');
+    santaLoader.load(
     'assets/santa/source/Santa.fbx',
     (obj) => {
       const box = new THREE.Box3().setFromObject(obj);
@@ -601,6 +593,7 @@ export function createEntities(scene, world, onProgress) {
       onProgress?.('Santa tayyor!');
     }
   );
+  }
 
   // === 2. Santa's Sleigh + Deflating Gift Sack + 4 Connected Reindeer ===
   const sleighAnchor = new THREE.Group();
@@ -885,8 +878,9 @@ export function createEntities(scene, world, onProgress) {
       (e) => console.warn(`${targetName} FBX fallback kept:`, e)
     );
   }
+  // Load lightweight real Chevrolet Malibu (2.5 MB) for instant smooth browser loading!
+  // (22 MB BMW FBX skipped by default to avoid browser freeze/stutter; sleek sculpted clearcoat sedans used instead.)
   tryLoadRealCar('assets/cars/malibu/FINAL_MODEL_16.fbx', 'malibu', 4.8);
-  tryLoadRealCar('assets/cars/bmw/FINAL_MODEL.fbx', 'bmw', 4.9);
 
   // Update reindeer subtle life animation + cars strict traffic light AI
   const _a = new THREE.Vector3();
@@ -978,5 +972,6 @@ export function createEntities(scene, world, onProgress) {
     updateSackScale,
     makeHeldGiftClone,
     updateEntities,
+    loadHighPolySanta,
   };
 }

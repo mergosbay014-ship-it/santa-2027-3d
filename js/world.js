@@ -94,23 +94,23 @@ export function isOnRoad(x, z) {
 }
 
 export function buildWorld(scene) {
-  // === 1. Shared Procedural PBR Material Library ===
-  const snowTex = createSnowPBR(512, 26);
+  // === 1. Shared Procedural PBR Material Library (Fast 256px maps for silky 60 FPS!) ===
+  const snowTex = createSnowPBR(256, 26);
   const snowRoofTex = createSnowPBR(256, 3);
-  const asphaltTex = createAsphaltPBR(512, 1, 14);
-  const asphaltCrossTex = createAsphaltPBR(512, 1, 14);
-  const barkTex = createBarkPBR(256);
-  const rockTex = createRockPBR(512, 14);
-  const iceTex = createIcePBR(512, 5);
+  const asphaltTex = createAsphaltPBR(256, 1, 14);
+  const asphaltCrossTex = createAsphaltPBR(256, 1, 14);
+  const barkTex = createBarkPBR(128);
+  const rockTex = createRockPBR(256, 14);
+  const iceTex = createIcePBR(256, 5);
   const smokeSprite = createSmokeTexture();
   const glowSprite = createGlowSpriteTexture('rgba(255,244,210,1)', 'rgba(255,190,110,0)');
 
   const houseStyles = [
-    { wall: createWoodSidingPBR('#73422d', 512, 2.5, 1.5), roof: createRoofPBR('#2a313d', 512, 3, 2), trim: 0xebe5dc },
-    { wall: createBrickPBR('#874232', '#612b1f', 512, 2.5, 1.6), roof: createRoofPBR('#323742', 512, 3, 2), trim: 0xf0ece3 },
-    { wall: createWoodSidingPBR('#394c59', 512, 2.5, 1.5), roof: createRoofPBR('#2b2f38', 512, 3, 2), trim: 0xf2f0eb },
-    { wall: createWoodSidingPBR('#8e7f68', 512, 2.5, 1.5), roof: createRoofPBR('#3b322f', 512, 3, 2), trim: 0xebe4d8 },
-    { wall: createBrickPBR('#6d4c3d', '#4f3529', 512, 2.5, 1.6), roof: createRoofPBR('#2d3944', 512, 3, 2), trim: 0xf2ede4 },
+    { wall: createWoodSidingPBR('#73422d', 256, 2.5, 1.5), roof: createRoofPBR('#2a313d', 256, 3, 2), trim: 0xebe5dc },
+    { wall: createBrickPBR('#874232', '#612b1f', 256, 2.5, 1.6), roof: createRoofPBR('#323742', 256, 3, 2), trim: 0xf0ece3 },
+    { wall: createWoodSidingPBR('#394c59', 256, 2.5, 1.5), roof: createRoofPBR('#2b2f38', 256, 3, 2), trim: 0xf2f0eb },
+    { wall: createWoodSidingPBR('#8e7f68', 256, 2.5, 1.5), roof: createRoofPBR('#3b322f', 256, 3, 2), trim: 0xebe4d8 },
+    { wall: createBrickPBR('#6d4c3d', '#4f3529', 256, 2.5, 1.6), roof: createRoofPBR('#2d3944', 256, 3, 2), trim: 0xf2ede4 },
   ];
   const windowMats = [0, 1, 2].map((i) => {
     const tex = createWindowTexture(i);
@@ -124,13 +124,13 @@ export function buildWorld(scene) {
     });
   });
 
-  // Dynamic Footprint & Snowball Splat Canvas (mapped onto village terrain)
+  // Dynamic Footprint & Snowball Splat Canvas (512px = 4x faster GPU upload!)
   const fpCanvas = document.createElement('canvas');
-  fpCanvas.width = 1024;
-  fpCanvas.height = 1024;
+  fpCanvas.width = 512;
+  fpCanvas.height = 512;
   const fpCtx = fpCanvas.getContext('2d');
   fpCtx.fillStyle = '#000000';
-  fpCtx.fillRect(0, 0, 1024, 1024);
+  fpCtx.fillRect(0, 0, 512, 512);
   const footprintTex = new THREE.CanvasTexture(fpCanvas);
   footprintTex.wrapS = THREE.ClampToEdgeWrapping;
   footprintTex.wrapT = THREE.ClampToEdgeWrapping;
@@ -199,7 +199,7 @@ export function buildWorld(scene) {
 
   // === 2. Expansive Terrain + Encircling Snow-Capped Mountains ===
   const terrainSize = 680;
-  const terrainSegs = 170;
+  const terrainSegs = 88;
   const tGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, terrainSegs, terrainSegs);
   tGeo.rotateX(-Math.PI / 2);
   const posAttr = tGeo.attributes.position;
@@ -281,11 +281,11 @@ export function buildWorld(scene) {
   const pondPts = pondShape.getPoints(48);
   const pondGeom = new THREE.ShapeGeometry(new THREE.Shape(pondPts));
 
-  // Real-time planar mirror reflector beneath translucent ice!
+  // Real-time planar mirror reflector beneath translucent ice (distance-culled for 60 FPS!)
   const reflector = new Reflector(pondGeom, {
     clipBias: 0.004,
-    textureWidth: 512,
-    textureHeight: 512,
+    textureWidth: 256,
+    textureHeight: 256,
     color: 0x9ec0df,
   });
   reflector.rotation.x = -Math.PI / 2;
@@ -426,36 +426,55 @@ export function buildWorld(scene) {
   // Access path toward frozen pond
   addRoadStrip(8.5, 22, 67, -12, 0.022, Math.PI / 2);
 
-  // Dashed lane lines & crisp white crosswalk stripes
+  // Dashed lane lines & crisp white crosswalk stripes (batched as InstancedMesh = 2 draw calls!)
   const lineWhiteMat = new THREE.MeshBasicMaterial({ color: 0xe8edf5 });
   const lineYellowMat = new THREE.MeshBasicMaterial({ color: 0xe5b94c });
-  function addCrosswalk(x, z, vertical = true) {
+  const _mat4 = new THREE.Matrix4();
+  const _q = new THREE.Quaternion();
+  const _scl = new THREE.Vector3(1, 1, 1);
+  const _pos = new THREE.Vector3();
+
+  const crosswalkTransforms = [];
+  function pushCrosswalk(x, z, vertical = true) {
     for (let i = -3.6; i <= 3.6; i += 1.2) {
-      const s = new THREE.Mesh(new THREE.PlaneGeometry(vertical ? 0.55 : 2.8, vertical ? 2.8 : 0.55), lineWhiteMat);
-      s.rotation.x = -Math.PI / 2;
-      s.position.set(x + (vertical ? i : 0), 0.036, z + (vertical ? 0 : i));
-      scene.add(s);
+      crosswalkTransforms.push({ x: x + (vertical ? i : 0), z: z + (vertical ? 0 : i), ry: vertical ? 0 : Math.PI / 2 });
     }
   }
-  addCrosswalk(0, -7.2, true);
-  addCrosswalk(0, 7.2, true);
-  addCrosswalk(-7.2, 0, false);
-  addCrosswalk(7.2, 0, false);
+  pushCrosswalk(0, -7.2, true);
+  pushCrosswalk(0, 7.2, true);
+  pushCrosswalk(-7.2, 0, false);
+  pushCrosswalk(7.2, 0, false);
+  const cwGeo = new THREE.PlaneGeometry(0.55, 2.8);
+  cwGeo.rotateX(-Math.PI / 2);
+  const cwInst = new THREE.InstancedMesh(cwGeo, lineWhiteMat, crosswalkTransforms.length);
+  crosswalkTransforms.forEach((t, idx) => {
+    _q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.ry);
+    _pos.set(t.x, 0.036, t.z);
+    _mat4.compose(_pos, _q, _scl);
+    cwInst.setMatrixAt(idx, _mat4);
+  });
+  cwInst.instanceMatrix.needsUpdate = true;
+  scene.add(cwInst);
 
-  // Dashed yellow lines along outer loop
+  const dashTransforms = [];
   for (let p = -46; p <= 46; p += 7.5) {
     if (Math.abs(p) < 10) continue;
     for (const side of [-ROAD_LOOP_HALF, 0, ROAD_LOOP_HALF]) {
-      const dashA = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 3.2), lineYellowMat);
-      dashA.rotation.x = -Math.PI / 2;
-      dashA.position.set(side, 0.034, p);
-      scene.add(dashA);
-      const dashB = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.18), lineYellowMat);
-      dashB.rotation.x = -Math.PI / 2;
-      dashB.position.set(p, 0.034, side);
-      scene.add(dashB);
+      dashTransforms.push({ x: side, z: p, ry: 0 });
+      dashTransforms.push({ x: p, z: side, ry: Math.PI / 2 });
     }
   }
+  const dashGeo = new THREE.PlaneGeometry(0.18, 3.2);
+  dashGeo.rotateX(-Math.PI / 2);
+  const dashInst = new THREE.InstancedMesh(dashGeo, lineYellowMat, dashTransforms.length);
+  dashTransforms.forEach((t, idx) => {
+    _q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.ry);
+    _pos.set(t.x, 0.034, t.z);
+    _mat4.compose(_pos, _q, _scl);
+    dashInst.setMatrixAt(idx, _mat4);
+  });
+  dashInst.instanceMatrix.needsUpdate = true;
+  scene.add(dashInst);
 
   // Plowed central town square plaza (cobblestone disc around Grand Christmas Tree & Sleigh spawn!)
   const plazaDisc = new THREE.Mesh(
@@ -590,19 +609,58 @@ export function buildWorld(scene) {
     createStreetLamp(lx, lz);
     warmLightPositions.push(new THREE.Vector3(lx, 5.4, lz));
   }
-  // Real point lights for the hero town square & pond (carefully budgeted for blazing FPS on PC + Mobile!)
+  // Real point lights budgeted tightly for silky 60 FPS on PC + Mobile!
   const keyPointLights = [
-    { pos: [-22, 6.2, -22], col: 0xffd088, int: 38, dist: 38 }, // Sleigh plaza
-    { pos: [0, 6.2, 0], col: 0xffe0aa, int: 32, dist: 34 },     // Central intersection
-    { pos: [76, 5.2, -12], col: 0xffcf88, int: 28, dist: 34 },  // Pond dock
-    { pos: [26, 5.8, -26], col: 0xffcb82, int: 24, dist: 30 },  // NE village block
-    { pos: [-26, 5.8, 26], col: 0xffcb82, int: 24, dist: 30 },  // SW village block
-    { pos: [26, 5.8, 26], col: 0xffcb82, int: 24, dist: 30 },   // SE village block
+    { pos: [-22, 6.2, -22], col: 0xffd088, int: 46, dist: 46 }, // Sleigh plaza & Grand Tree
+    { pos: [0, 6.2, 0], col: 0xffe0aa, int: 38, dist: 42 },     // Central intersection
+    { pos: [76, 5.2, -12], col: 0xffcf88, int: 34, dist: 38 },  // Pond dock
   ];
   for (const pl of keyPointLights) {
-    const p = new THREE.PointLight(pl.col, pl.int, pl.dist, 1.45);
+    const p = new THREE.PointLight(pl.col, pl.int, pl.dist, 1.35);
     p.position.set(...pl.pos);
     scene.add(p);
+  }
+
+  // Shared geometries & materials for ultra-fast tree ornaments & fairy bulbs (huge draw-call win!)
+  const sharedOrnGeo = new THREE.SphereGeometry(0.11, 7, 6);
+  const sharedGrandOrnGeo = new THREE.SphereGeometry(0.19, 8, 7);
+  const sharedBulbGeo = new THREE.SphereGeometry(0.068, 5, 4);
+  const sharedGrandBulbGeo = new THREE.SphereGeometry(0.11, 6, 5);
+  const sharedHouseBulbGeo = new THREE.SphereGeometry(0.06, 5, 4);
+  const sharedIcicleMat = new THREE.MeshStandardMaterial({ color: 0xdff2ff, roughness: 0.12, metalness: 0.25, transparent: true, opacity: 0.78 });
+  const sharedOrnMats = [0xff2e44, 0xffd046, 0x3ec8ff, 0xf2f4f8, 0xff7b29, 0xb86bff].map(
+    (col) => new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.18, roughness: 0.18, metalness: 0.82 })
+  );
+  const sharedBulbMats = [0xffd268, 0xff5a5a, 0x62e2ff].map((col) => new THREE.MeshBasicMaterial({ color: col }));
+  const sharedHouseBulbMats = [0xffd268, 0xff6258].map((col) => new THREE.MeshBasicMaterial({ color: col }));
+  const sharedStarMat = new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffb82e, emissiveIntensity: 2.3, roughness: 0.14, metalness: 0.9 });
+  const sharedStarGeo = new THREE.OctahedronGeometry(0.32, 0);
+  const sharedGrandStarGeo = new THREE.OctahedronGeometry(0.58, 0);
+  const sharedChimneyMat = new THREE.MeshStandardMaterial({ map: houseStyles[1].wall.map, normalMap: houseStyles[1].wall.normalMap, roughness: 0.9 });
+
+  // Fast lightweight distant forest pine builder (2-3 tiers, zero ornaments, zero shadow cost!)
+  const forestTrunkGeo = new THREE.CylinderGeometry(0.16, 0.34, 1.9, 6);
+  const forestTierGeos = [
+    new THREE.ConeGeometry(2.1, 2.5, 7),
+    new THREE.ConeGeometry(1.55, 2.2, 7),
+    new THREE.ConeGeometry(1.0, 1.8, 7),
+  ];
+  const forestSnowGeos = [
+    new THREE.ConeGeometry(1.75, 0.9, 7),
+    new THREE.ConeGeometry(1.25, 0.8, 7),
+  ];
+  function createFastForestPine(x, z, scale = 1.0) {
+    const g = new THREE.Group();
+    g.position.set(x, getTerrainHeight(x, z), z);
+    g.scale.setScalar(scale);
+    const tr = new THREE.Mesh(forestTrunkGeo, barkMat); tr.position.y = 0.95; g.add(tr);
+    const t0 = new THREE.Mesh(forestTierGeos[0], pineMat); t0.position.y = 2.6; g.add(t0);
+    const s0 = new THREE.Mesh(forestSnowGeos[0], snowCapMat); s0.position.y = 3.55; g.add(s0);
+    const t1 = new THREE.Mesh(forestTierGeos[1], pineMat); t1.position.y = 4.2; g.add(t1);
+    const s1 = new THREE.Mesh(forestSnowGeos[1], snowCapMat); s1.position.y = 4.95; g.add(s1);
+    const t2 = new THREE.Mesh(forestTierGeos[2], pineMat); t2.position.y = 5.55; g.add(t2);
+    scene.add(g);
+    colliders.push({ x, z, r: 0.72 * scale });
   }
 
   // === 7. Realistic Decorated Christmas Trees (Archana) ===
@@ -613,9 +671,9 @@ export function buildWorld(scene) {
     g.scale.setScalar(scale);
 
     // Tapered rough bark trunk
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.34, 1.9, 8), barkMat);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.34, 1.9, 7), barkMat);
     trunk.position.y = 0.95;
-    trunk.castShadow = true;
+    trunk.castShadow = isGrand;
     g.add(trunk);
 
     const swayPivot = new THREE.Group();
@@ -623,23 +681,21 @@ export function buildWorld(scene) {
     g.add(swayPivot);
 
     // Multi-tier drooping serrated pine boughs (NOT plain cones!)
-    const tiers = isGrand ? 8 : 5;
+    const tiers = isGrand ? 7 : 4;
     const baseR = isGrand ? 3.5 : 2.05;
-    const tierGap = isGrand ? 1.55 : 1.08;
-    const ornamentCols = [0xff2e44, 0xffd046, 0x3ec8ff, 0xf2f4f8, 0xff7b29, 0xb86bff];
+    const tierGap = isGrand ? 1.68 : 1.25;
 
     for (let t = 0; t < tiers; t++) {
       const frac = t / (tiers - 1);
       const rad = baseR * (1 - frac * 0.72);
-      const h = (isGrand ? 2.8 : 1.95) * (1 - frac * 0.32);
-      const segs = 12;
+      const h = (isGrand ? 2.8 : 2.05) * (1 - frac * 0.32);
+      const segs = isGrand ? 10 : 8;
       const geo = new THREE.ConeGeometry(rad, h, segs, 2);
       const gp = geo.attributes.position;
       for (let i = 0; i < gp.count; i++) {
         const vx = gp.getX(i), vy = gp.getY(i), vz = gp.getZ(i);
         const rXZ = Math.hypot(vx, vz);
         if (rXZ > 0.15 && vy < 0) {
-          // Drooping individual jagged bough tips!
           const ang = Math.atan2(vz, vx);
           const notch = 0.72 + 0.34 * Math.abs(Math.sin(ang * 6.0 + t * 1.1));
           gp.setX(i, vx * notch);
@@ -651,57 +707,30 @@ export function buildWorld(scene) {
       const bough = new THREE.Mesh(geo, pineMat);
       bough.position.y = 1.1 + t * tierGap;
       bough.rotation.y = t * 0.52;
-      bough.castShadow = true;
+      bough.castShadow = isGrand || t === 0;
       bough.receiveShadow = true;
       swayPivot.add(bough);
 
       // Soft snow blanket clinging to upper side of each pine tier
       const sGeo = new THREE.ConeGeometry(rad * 0.84, h * 0.44, segs, 1);
-      const sp = sGeo.attributes.position;
-      for (let i = 0; i < sp.count; i++) {
-        const vx = sp.getX(i), vz = sp.getZ(i);
-        if (Math.hypot(vx, vz) > 0.1) {
-          const ang = Math.atan2(vz, vx);
-          const notch = 0.78 + 0.25 * Math.abs(Math.sin(ang * 6.0 + t * 1.1));
-          sp.setX(i, vx * notch);
-          sp.setZ(i, vz * notch);
-        }
-      }
-      sGeo.computeVertexNormals();
       const snowLayer = new THREE.Mesh(sGeo, snowCapMat);
       snowLayer.position.y = 1.1 + t * tierGap + h * 0.28;
       snowLayer.rotation.y = t * 0.52;
       swayPivot.add(snowLayer);
 
-      // Decorations: glossy metallic baubles & glowing garland fairy lights!
-      if (decorated && t < tiers) {
-        const count = Math.max(4, Math.round((isGrand ? 11 : 6) * (1 - frac * 0.45)));
+      // Decorations: glossy metallic baubles & glowing garland fairy lights (shared materials!)
+      if (decorated) {
+        const count = Math.max(3, Math.round((isGrand ? 9 : 4) * (1 - frac * 0.4)));
         for (let b = 0; b < count; b++) {
           const ba = (b / count) * Math.PI * 2 + t * 0.7;
           const br = rad * 0.83;
           const by = 1.1 + t * tierGap - h * 0.34 + (b % 2) * 0.18;
-          // Bauble
           if (b % 2 === 0 || isGrand) {
-            const col = ornamentCols[(b + t) % ornamentCols.length];
-            const ball = new THREE.Mesh(
-              new THREE.SphereGeometry(isGrand ? 0.19 : 0.11, 10, 8),
-              new THREE.MeshStandardMaterial({
-                color: col,
-                emissive: col,
-                emissiveIntensity: 0.15,
-                roughness: 0.16,
-                metalness: 0.85,
-              })
-            );
+            const ball = new THREE.Mesh(isGrand ? sharedGrandOrnGeo : sharedOrnGeo, sharedOrnMats[(b + t) % sharedOrnMats.length]);
             ball.position.set(Math.cos(ba) * br, by, Math.sin(ba) * br);
             swayPivot.add(ball);
           }
-          // Glowing fairy bulb!
-          const lCol = (b + t) % 3 === 0 ? 0xffd268 : (b + t) % 3 === 1 ? 0xff5a5a : 0x62e2ff;
-          const bulb = new THREE.Mesh(
-            new THREE.SphereGeometry(isGrand ? 0.11 : 0.068, 6, 6),
-            new THREE.MeshBasicMaterial({ color: lCol })
-          );
+          const bulb = new THREE.Mesh(isGrand ? sharedGrandBulbGeo : sharedBulbGeo, sharedBulbMats[(b + t) % sharedBulbMats.length]);
           bulb.position.set(Math.cos(ba + 0.25) * (br * 0.96), by + 0.14, Math.sin(ba + 0.25) * (br * 0.96));
           swayPivot.add(bulb);
         }
@@ -711,17 +740,7 @@ export function buildWorld(scene) {
     // Golden radiant star topper on decorated Archana!
     if (decorated) {
       const topY = 1.1 + (tiers - 1) * tierGap + (isGrand ? 1.35 : 0.95);
-      const starGeo = new THREE.OctahedronGeometry(isGrand ? 0.58 : 0.32, 0);
-      const star = new THREE.Mesh(
-        starGeo,
-        new THREE.MeshStandardMaterial({
-          color: 0xffe066,
-          emissive: 0xffb82e,
-          emissiveIntensity: isGrand ? 2.9 : 2.1,
-          roughness: 0.12,
-          metalness: 0.9,
-        })
-      );
+      const star = new THREE.Mesh(isGrand ? sharedGrandStarGeo : sharedStarGeo, sharedStarMat);
       star.scale.set(1, 1.3, 0.35);
       star.position.y = topY;
       swayPivot.add(star);
@@ -735,9 +754,6 @@ export function buildWorld(scene) {
 
   // Grand Central Town Square Christmas Tree (Hero centerpiece near Santa spawn!)
   createRealisticPineTree(-22, -22, 1.25, true, true);
-  const grandGlow = new THREE.PointLight(0xffcb66, 22, 24, 1.6);
-  grandGlow.position.set(-22, 8, -22);
-  scene.add(grandGlow);
 
   // === 8. Exactly 21 Unique Realistic Houses + Outdoor Archana Beside Each ===
   const houses = [];
@@ -880,31 +896,25 @@ export function buildWorld(scene) {
       g.add(sPanel);
     }
 
-    // Hanging translucent icicles along roof eaves
-    const icicleMat = new THREE.MeshPhysicalMaterial({ color: 0xdff2ff, roughness: 0.08, transmission: 0.4, transparent: true, opacity: 0.78 });
-    for (let ix = -w * 0.44; ix <= w * 0.44; ix += 0.95) {
-      const len = 0.28 + Math.abs(Math.sin(ix * 4.1 + index)) * 0.36;
-      const ic = new THREE.Mesh(new THREE.ConeGeometry(0.055, len, 5), icicleMat);
+    // Hanging translucent icicles along roof eaves (NO expensive transmission pass!)
+    for (let ix = -w * 0.4; ix <= w * 0.4; ix += 1.45) {
+      const len = 0.28 + Math.abs(Math.sin(ix * 4.1 + index)) * 0.34;
+      const ic = new THREE.Mesh(new THREE.ConeGeometry(0.055, len, 4), sharedIcicleMat);
       ic.rotation.x = Math.PI;
       ic.position.set(ix, 0.55 + wallH - len * 0.5 + 0.05, d * 0.5 + ovZ - 0.15);
       g.add(ic);
     }
 
-    // Warm festive roofline fairy light string across the front eave!
-    for (let lx = -w * 0.5; lx <= w * 0.5; lx += 0.75) {
-      const col = Math.abs(Math.round(lx)) % 2 === 0 ? 0xffd268 : 0xff6258;
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 5, 5), new THREE.MeshBasicMaterial({ color: col }));
+    // Warm festive roofline fairy light string across the front eave (shared geometry + material!)
+    for (let lx = -w * 0.48; lx <= w * 0.48; lx += 1.05) {
+      const bulb = new THREE.Mesh(sharedHouseBulbGeo, sharedHouseBulbMats[Math.abs(Math.round(lx)) % 2]);
       bulb.position.set(lx, 0.55 + wallH - 0.08, d * 0.5 + ovZ - 0.06);
       g.add(bulb);
     }
 
     // Brick chimney emitting cozy drifting smoke!
     const chimX = w * 0.26 * (index % 2 === 0 ? 1 : -1);
-    const chim = new THREE.Mesh(new THREE.BoxGeometry(0.92, 2.2, 0.92), new THREE.MeshStandardMaterial({
-      map: houseStyles[1].wall.map,
-      normalMap: houseStyles[1].wall.normalMap,
-      roughness: 0.9,
-    }));
+    const chim = new THREE.Mesh(new THREE.BoxGeometry(0.92, 2.2, 0.92), sharedChimneyMat);
     chim.position.set(chimX, 0.55 + wallH + roofH * 0.72, -0.8);
     chim.castShadow = true;
     g.add(chim);
@@ -1069,23 +1079,46 @@ export function buildWorld(scene) {
 
   cleanHouseLots.forEach((lot, i) => buildHouse(lot, i));
 
-  // === 9. Scenic Forest Pines Around Village Perimeter & Pond ===
+  // === 9. Scenic Forest Pines Around Village Perimeter (InstancedMesh: 384 -> 6 draw calls!) ===
   const rng = (i) => {
     const s = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
     return s - Math.floor(s);
   };
-  for (let i = 0; i < 88; i++) {
+  const forestSpots = [];
+  for (let i = 0; i < 64; i++) {
     const ang = rng(i * 3.1) * Math.PI * 2;
     const rad = 82 + rng(i * 7.3) * 86;
     const tx = Math.cos(ang) * rad;
     const tz = Math.sin(ang) * rad;
-    // Don't block pond or pond road
     if (isOnPondIce(tx, tz) || Math.hypot((tx - POND_CENTER.x) / (POND_RX + 6), (tz - POND_CENTER.y) / (POND_RZ + 6)) < 1.0) continue;
     if (Math.abs(tx) < 78 && Math.abs(tz) < 78) continue;
-    const s = 0.78 + rng(i * 5.9) * 0.95;
-    createRealisticPineTree(tx, tz, s, i % 9 === 0, false);
+    const s = 0.85 + rng(i * 5.9) * 0.9;
+    forestSpots.push({ x: tx, y: getTerrainHeight(tx, tz), z: tz, s });
+    colliders.push({ x: tx, z: tz, r: 0.72 * s });
   }
-  // Extra cozy pines around the frozen pond shore
+  if (forestSpots.length > 0) {
+    const makeForestLayer = (geo, mat, yOff) => {
+      const inst = new THREE.InstancedMesh(geo, mat, forestSpots.length);
+      const dummy = new THREE.Object3D();
+      forestSpots.forEach((f, idx) => {
+        dummy.position.set(f.x, f.y + yOff * f.s, f.z);
+        dummy.scale.setScalar(f.s);
+        dummy.rotation.y = (idx * 1.7) % (Math.PI * 2);
+        dummy.updateMatrix();
+        inst.setMatrixAt(idx, dummy.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      inst.frustumCulled = false;
+      scene.add(inst);
+    };
+    makeForestLayer(forestTrunkGeo, barkMat, 0.95);
+    makeForestLayer(forestTierGeos[0], pineMat, 2.6);
+    makeForestLayer(forestSnowGeos[0], snowCapMat, 3.55);
+    makeForestLayer(forestTierGeos[1], pineMat, 4.2);
+    makeForestLayer(forestSnowGeos[1], snowCapMat, 4.95);
+    makeForestLayer(forestTierGeos[2], pineMat, 5.55);
+  }
+  // Extra cozy decorated pines around the frozen pond shore
   const pondPines = [
     [94, 21, 1.05], [116, 19, 0.92], [132, 12, 1.1], [142, -10, 1.15],
     [138, -28, 0.95], [122, -41, 1.2], [96, -42, 0.9], [80, -34, 1.0],
@@ -1209,8 +1242,22 @@ export function buildWorld(scene) {
     footprintTex.needsUpdate = true;
   }
 
+  let reflectorAllowed = true;
+  function setReflectorEnabled(enabled) {
+    reflectorAllowed = enabled;
+    if (!enabled) reflector.visible = false;
+  }
+
   let fadeAccum = 0;
-  function updateWorld(time, dt, hasGift) {
+  function updateWorld(time, dt, hasGift, playerPos = null) {
+    // Distance-cull expensive planar Reflector so scene isn't rendered TWICE when away or in Fast mode!
+    if (!reflectorAllowed) {
+      reflector.visible = false;
+    } else if (playerPos) {
+      const dPond = Math.hypot(playerPos.x - POND_CENTER.x, playerPos.z - POND_CENTER.y);
+      reflector.visible = dPond < 64;
+    }
+
     // Update snow SSS twinkle uniform
     for (const m of snowMaterials) {
       if (m.userData.uTime) m.userData.uTime.value = time;
@@ -1239,11 +1286,11 @@ export function buildWorld(scene) {
       }
     }
 
-    // Slowly fade oldest footprints under fresh falling snow
+    // Slowly fade oldest footprints under fresh falling snow (throttled for 0 stalls!)
     fadeAccum += dt;
-    if (fadeAccum > 1.8) {
+    if (fadeAccum > 4.5) {
       fadeAccum = 0;
-      fpCtx.fillStyle = 'rgba(0,0,0,0.015)';
+      fpCtx.fillStyle = 'rgba(0,0,0,0.02)';
       fpCtx.fillRect(0, 0, fpCanvas.width, fpCanvas.height);
       footprintTex.needsUpdate = true;
     }
@@ -1290,6 +1337,7 @@ export function buildWorld(scene) {
     stampFootprint,
     stampSnowSplat,
     updateWorld,
+    setReflectorEnabled,
     getTrafficState,
     getSurfaceType,
     sleighSpawnPos: new THREE.Vector3(-19.5, 0, -34.5),

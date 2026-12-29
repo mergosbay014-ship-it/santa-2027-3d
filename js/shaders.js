@@ -168,13 +168,14 @@ export function applySnowSSSShader(material, options = {}) {
          float snowWrap = pow(clamp(dot(snowViewDir, -moonDir) * 0.5 + 0.5, 0.0, 1.0), 3.0);
          gl_FragColor.rgb += uSssColor * (snowRim * 0.28 + snowWrap * 0.16) * uSssStrength;
 
-         // Micro-crystal snow sparkle glint (light glow li qor yaltirashi)
-         if (uSparkleStrength > 0.01) {
-           vec3 cell = floor(vSnowWorldPos * 14.0);
+         // Micro-crystal snow sparkle glint (light glow li qor yaltirashi) - fast distance early-out
+         float snowDist = length(cameraPosition - vSnowWorldPos);
+         if (uSparkleStrength > 0.01 && snowDist < 42.0) {
+           vec3 cell = floor(vSnowWorldPos * 12.0);
            float rnd = snowHash31(cell);
-           float distFade = smoothstep(55.0, 4.0, length(cameraPosition - vSnowWorldPos));
-           float viewTwinkle = pow(max(0.0, sin(dot(cell, vec3(1.7, 2.3, 3.1)) + snowViewDir.x * 18.0 + snowViewDir.z * 16.0 + uTime * 0.8)), 34.0);
-           float sparkle = step(0.952, rnd) * viewTwinkle * distFade * uSparkleStrength;
+           float distFade = smoothstep(42.0, 4.0, snowDist);
+           float viewTwinkle = pow(max(0.0, sin(dot(cell, vec3(1.7, 2.3, 3.1)) + snowViewDir.x * 18.0 + snowViewDir.z * 16.0 + uTime * 0.8)), 30.0);
+           float sparkle = step(0.955, rnd) * viewTwinkle * distFade * uSparkleStrength;
            gl_FragColor.rgb += vec3(0.95, 0.98, 1.25) * sparkle * 1.45;
          }
 

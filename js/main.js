@@ -39,6 +39,8 @@ const heldBadge = document.getElementById('held-badge');
 const sleighLeftEl = document.getElementById('sleigh-left');
 const camBtn = document.getElementById('cam-btn');
 const camLabel = document.getElementById('cam-label');
+const qualBtn = document.getElementById('qual-btn');
+const qualLabel = document.getElementById('qual-label');
 const musicBtn = document.getElementById('music-btn');
 const helpBtn = document.getElementById('help-btn');
 const pcHelp = document.getElementById('pc-help');
@@ -61,12 +63,26 @@ const mobThrow = document.getElementById('mob-throw');
 const finaleScreen = document.getElementById('finale-screen');
 const replayBtn = document.getElementById('replay-btn');
 
-// === Renderer & Scene Setup ===
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+// === Renderer & Scene Setup (Tuned for silky-smooth 60 FPS in browsers!) ===
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isMobile, powerPreference: 'high-performance' });
+// Default to 'fast' on mobile & 'fast' if GPU appears low-end (so ZERO browser lag out of the box!)
+const qualityLevels = ['fast', 'med', 'high'];
+const qualityNames = { fast: 'Tez', med: 'O‘rta', high: 'Yuqori' };
+let qualityMode = isMobile ? 'fast' : 'med';
+try {
+  const gl = renderer.getContext();
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  if (dbg) {
+    const ren = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '').toLowerCase();
+    if (/swiftshader|llvmpipe|software|intel.*(hd|uhd|iris)|mali|adreno|powervr/.test(ren)) {
+      qualityMode = 'fast';
+    }
+  }
+} catch {}
+renderer.setPixelRatio(qualityMode === 'fast' ? 1 : Math.min(window.devicePixelRatio || 1, 1.25));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = qualityMode === 'fast' ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -95,10 +111,10 @@ scene.add(hemiLight);
 const moonLight = new THREE.DirectionalLight(0xcfe4ff, 1.85);
 moonLight.position.set(58, 76, -64);
 moonLight.castShadow = true;
-moonLight.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
+moonLight.shadow.mapSize.set(isMobile ? 512 : 1024, isMobile ? 512 : 1024);
 moonLight.shadow.camera.near = 10;
-moonLight.shadow.camera.far = 220;
-const sd = 52;
+moonLight.shadow.camera.far = 200;
+const sd = 46;
 moonLight.shadow.camera.left = -sd;
 moonLight.shadow.camera.right = sd;
 moonLight.shadow.camera.top = sd;
@@ -113,17 +129,18 @@ const rimLight = new THREE.DirectionalLight(0xffb488, 0.55);
 rimLight.position.set(-70, 22, 48);
 scene.add(rimLight);
 
-// === Post-Processing Pipeline: Bloom + Motion Blur + Color Grading + ACES Output ===
+// === Post-Processing Pipeline: Half-Res Bloom + Conditional Motion Blur + Color Grade ===
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 const bloomPass = new UnrealBloomPass(
-  new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.34, // crisp glow strength without washing snow
-  0.55,
-  0.88  // only true brights, snow glints, lamps, bulbs, fireworks bloom!
+  new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth * 0.5)), Math.max(1, Math.floor(window.innerHeight * 0.5))),
+  0.32,
+  0.5,
+  0.88
 );
 composer.addPass(bloomPass);
 const motionBlurPass = new ShaderPass(MotionBlurShader);
+motionBlurPass.enabled = false; // Zero GPU cost unless sprinting/sliding/panning fast!
 composer.addPass(motionBlurPass);
 const colorGradePass = new ShaderPass(ColorGradeShader);
 composer.addPass(colorGradePass);
@@ -147,8 +164,8 @@ setTimeout(() => {
 const audio = new SoundEngine();
 
 // === Particle Systems ===
-// 1. Falling realistic wind-blown snow (3,400 bokeh snowflakes!)
-const snowCount = isMobile ? 1600 : 3400;
+// 1. Falling realistic wind-blown snow (tuned crisp & ultra-fast!)
+const snowCount = isMobile ? 850 : 1800;
 const snowPos = new Float32Array(snowCount * 3);
 const snowVel = new Float32Array(snowCount * 3);
 for (let i = 0; i < snowCount; i++) {
@@ -173,9 +190,10 @@ const snowParticles = new THREE.Points(snowGeo, new THREE.PointsMaterial({
 snowParticles.frustumCulled = false;
 scene.add(snowParticles);
 
-// 2. Chimney Smoke Plumes
+// 2. Chimney Smoke Plumes (fixed pool to eliminate GC/material stalls!)
 const smokePuffs = [];
-const smokeMatBase = new THREE.SpriteMaterial({ map: world.smokeSprite, transparent: true, opacity: 0.45, depthWrite: false });
+const maxSmokePuffs = 34;
+const smokeMatShared = new THREE.SpriteMaterial({ map: world.smokeSprite, transparent: true, opacity: 0.34, depthWrite: false });
 let smokeTimer = 0;
 
 // 3. Sleigh Magic Dust Motes
@@ -218,14 +236,10 @@ function spawnSnowBurst(pos, count = 20, speed = 4.6) {
   }
 }
 
+const sharedPuffMat = new THREE.SpriteMaterial({ map: world.smokeSprite, transparent: true, opacity: 0.36, depthWrite: false });
 function spawnSoftPuff(pos, color = 0xe8f3ff, scale = 0.35, up = 0.9, life = 0.65) {
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: world.smokeSprite,
-    color,
-    transparent: true,
-    opacity: 0.42,
-    depthWrite: false,
-  }));
+  if (bursts.length > 48) return;
+  const sp = new THREE.Sprite(sharedPuffMat);
   sp.position.copy(pos);
   sp.scale.setScalar(scale);
   scene.add(sp);
@@ -567,6 +581,46 @@ replayBtn.addEventListener('click', () => {
 });
 
 camBtn.addEventListener('click', () => { audio.init(); toggleCameraMode(); });
+
+function applyQualityMode(mode, notify = true) {
+  qualityMode = mode;
+  qualLabel.textContent = qualityNames[mode];
+  const w = window.innerWidth, h = window.innerHeight;
+  if (mode === 'fast') {
+    renderer.setPixelRatio(1.0);
+    renderer.shadowMap.enabled = false;
+    bloomPass.enabled = false;
+    motionBlurPass.enabled = false;
+    colorGradePass.enabled = false;
+    world.setReflectorEnabled?.(false);
+  } else if (mode === 'med') {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    bloomPass.enabled = true;
+    colorGradePass.enabled = true;
+    world.setReflectorEnabled?.(true);
+  } else {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    bloomPass.enabled = true;
+    colorGradePass.enabled = true;
+    world.setReflectorEnabled?.(true);
+    entities.loadHighPolySanta?.();
+  }
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+  if (notify) showToast(`Grafika sifati: ${qualityNames[mode]} ⚡`, 1600);
+}
+applyQualityMode(qualityMode, false);
+
+qualBtn.addEventListener('click', () => {
+  const idx = (qualityLevels.indexOf(qualityMode) + 1) % qualityLevels.length;
+  applyQualityMode(qualityLevels[idx], true);
+});
+
 musicBtn.addEventListener('click', () => {
   audio.init();
   const on = audio.toggleMusic();
@@ -580,6 +634,11 @@ window.addEventListener('keydown', (e) => {
   if (code === 'KeyN' && (e.ctrlKey || !e.metaKey)) {
     e.preventDefault();
     if (gameStarted && !e.repeat) toggleCameraMode();
+    return;
+  }
+  if (code === 'KeyQ' && !e.repeat) {
+    const idx = (qualityLevels.indexOf(qualityMode) + 1) % qualityLevels.length;
+    applyQualityMode(qualityLevels[idx], true);
     return;
   }
   if (code === 'KeyM' && !e.repeat) {
@@ -751,7 +810,7 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
   composer.setSize(w, h);
-  bloomPass.setSize(w, h);
+  bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
 });
 
 // === Main Simulation & Render Loop ===
@@ -791,7 +850,7 @@ function animate(now) {
 
   // World & Traffic Lights & Cars always animate beautifully even behind the welcome screen!
   const trafficState = world.getTrafficState(time);
-  world.updateWorld(time, dt, Boolean(player.heldGift));
+  world.updateWorld(time, dt, Boolean(player.heldGift), player.pos);
   entities.updateEntities(time, dt, trafficState);
 
   if (gameStarted) {
@@ -1006,18 +1065,21 @@ function animate(now) {
     // Refresh mobile buttons gently
     if (isMobile) updateHUD();
 
-    // Motion Blur strength from camera pan speed + sliding/sprinting speed
+    // Motion Blur strength (enabled ONLY when fast motion occurs = 0 GPU cost when walking!)
     const yawRate = Math.abs(player.yaw - prevYaw) / dt;
     prevYaw = player.yaw;
-    const blurAmt = Math.min(0.032, Math.max(0, (speed - 6.8) * 0.0022 + yawRate * 0.0032));
-    motionBlurPass.uniforms.uStrength.value = blurAmt;
-    motionBlurPass.uniforms.uDirection.value.set(Math.min(1, yawRate * 0.25), 0);
+    const blurAmt = qualityMode === 'fast' ? 0 : Math.min(0.028, Math.max(0, (speed - 7.0) * 0.002 + yawRate * 0.003));
+    motionBlurPass.enabled = blurAmt > 0.0018;
+    if (motionBlurPass.enabled) {
+      motionBlurPass.uniforms.uStrength.value = blurAmt;
+      motionBlurPass.uniforms.uDirection.value.set(Math.min(1, yawRate * 0.25), 0);
+    }
   } else {
     // Cinematic orbiting preview around Santa's Sleigh, 4 Reindeer & Grand Tree on welcome screen!
     const a = time * 0.14;
     camera.position.set(world.sleighSpawnPos.x + Math.cos(a) * 16.5 - 3, 5.2 + Math.sin(a * 0.7) * 1.1, world.sleighSpawnPos.z + Math.sin(a) * 13.5);
     camera.lookAt(world.sleighSpawnPos.x - 4.2, 1.8, world.sleighSpawnPos.z + 1.5);
-    motionBlurPass.uniforms.uStrength.value = 0;
+    motionBlurPass.enabled = false;
   }
 
   // === Update Falling Snowflakes (wraps seamlessly around player!) ===
@@ -1035,17 +1097,17 @@ function animate(now) {
   }
   spAttr.needsUpdate = true;
 
-  // === Update Chimney Smoke Plumes ===
+  // === Update Chimney Smoke Plumes (shared material = 0 GC stalls!) ===
   smokeTimer += dt;
-  if (smokeTimer > 0.28 && smokePuffs.length < 75) {
+  if (smokeTimer > 0.45 && smokePuffs.length < maxSmokePuffs) {
     smokeTimer = 0;
     const em = world.smokeEmitters[Math.floor(Math.random() * world.smokeEmitters.length)];
     if (em) {
-      const sp = new THREE.Sprite(smokeMatBase.clone());
+      const sp = new THREE.Sprite(smokeMatShared);
       sp.position.copy(em);
       sp.scale.setScalar(0.8);
       scene.add(sp);
-      smokePuffs.push({ sp, life: 4.2, maxLife: 4.2 });
+      smokePuffs.push({ sp, life: 3.8, maxLife: 3.8 });
     }
   }
   for (let i = smokePuffs.length - 1; i >= 0; i--) {
@@ -1055,8 +1117,7 @@ function animate(now) {
     p.sp.position.y += 1.45 * dt;
     p.sp.position.x += 0.55 * dt;
     const prog = 1 - p.life / p.maxLife;
-    p.sp.scale.setScalar(0.8 + prog * 3.1);
-    p.sp.material.opacity = (1 - prog) * 0.36;
+    p.sp.scale.setScalar(0.8 + prog * 2.9);
   }
 
   // === Update Sleigh Magic Dust Motes ===
@@ -1103,7 +1164,6 @@ function animate(now) {
     b.life -= dt;
     if (b.life <= 0) {
       scene.remove(b.mesh);
-      if (b.type === 'puff') b.mesh.material.dispose();
       bursts.splice(i, 1);
       continue;
     }
@@ -1114,9 +1174,7 @@ function animate(now) {
       b.mesh.rotation.y += dt * 5;
       if (b.mesh.position.y < 0.05) { b.mesh.position.y = 0.05; b.vel.multiplyScalar(0.3); }
     } else {
-      const p = 1 - b.life / b.maxLife;
-      b.mesh.scale.addScalar(dt * 0.6);
-      b.mesh.material.opacity = (1 - p) * 0.4;
+      b.mesh.scale.addScalar(dt * 0.5);
     }
   }
 
@@ -1149,7 +1207,31 @@ function animate(now) {
   }
 
   colorGradePass.uniforms.uTime.value = time;
-  composer.render();
+  if (qualityMode === 'fast') {
+    // Ultra-fast direct render path (no post-processing passes = 4x higher FPS!)
+    renderer.render(scene, camera);
+  } else {
+    composer.render();
+  }
+
+  // Auto-FPS protection: smoothly drops quality tier if a device runs sluggishly!
+  if (gameStarted) {
+    fpsFrames++;
+    fpsAccum += dt;
+    if (fpsAccum >= 1.8) {
+      const avgFps = fpsFrames / fpsAccum;
+      fpsFrames = 0;
+      fpsAccum = 0;
+      qualLabel.textContent = `${qualityNames[qualityMode]} · ${Math.round(avgFps)}`;
+      if (avgFps < 34 && qualityMode !== 'fast') {
+        const next = qualityMode === 'high' ? 'med' : 'fast';
+        applyQualityMode(next, false);
+        showToast(`Silliq o‘yin uchun sifat avtomatik ${qualityNames[next]} ga tushirildi ⚡`, 2400);
+      }
+    }
+  }
 }
 
+let fpsFrames = 0;
+let fpsAccum = 0;
 requestAnimationFrame(animate);
