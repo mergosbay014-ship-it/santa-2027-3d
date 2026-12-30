@@ -705,13 +705,51 @@ export function buildAttractions(scene, world, onProgress) {
   }, undefined, () => {});
 
   // =========================================================================
-  // 4. ANIMATED CAT (an-animated-cat.zip glTF) roaming Town Square!
+  // 4. INTERACTIVE STATIONARY CAT (an-animated-cat.zip glTF)
+  // Stays in ONE cozy spot; click directly on the cat to stand up / sit down!
   // =========================================================================
+  const catPos = new THREE.Vector3(-16.5, 0, -25.2);
   const catGroup = new THREE.Group();
-  catGroup.position.set(-16, 0, -25);
+  catGroup.position.copy(catPos);
+  catGroup.rotation.y = 0.65;
+  catGroup.userData.isCat = true;
   const catFallback = buildProceduralCat();
+  catFallback.traverse((c) => { c.userData.isCat = true; });
   catGroup.add(catFallback);
   scene.add(catGroup);
+
+  // Invisible generous click hitbox so clicking the cat is effortless!
+  const catHitbox = new THREE.Mesh(
+    new THREE.SphereGeometry(0.68, 8, 6),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  catHitbox.position.y = 0.42;
+  catHitbox.userData.isCat = true;
+  catGroup.add(catHitbox);
+
+  // Cozy snowy velvet cushion/mat underneath cat's spot
+  const catMat = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.62, 0.68, 0.07, 16),
+    new THREE.MeshStandardMaterial({ color: 0x8f1f2c, roughness: 0.92 })
+  );
+  catMat.position.set(catPos.x, 0.035, catPos.z);
+  catMat.receiveShadow = true;
+  scene.add(catMat);
+
+  let catAction = null;
+  let catModel = null;
+  const catState = {
+    sitting: true,   // starts sitting cozily!
+    standAnim: 0.0,  // 0 = sitting, 1 = standing
+  };
+
+  function toggleCatPose() {
+    catState.sitting = !catState.sitting;
+    if (catAction) {
+      catAction.paused = catState.sitting;
+    }
+    return !catState.sitting; // returns true if now standing
+  }
 
   gltfLoader.load('assets/cat/scene.gltf', (gltf) => {
     const model = gltf.scene;
@@ -722,14 +760,18 @@ export function buildAttractions(scene, world, onProgress) {
     model.updateMatrixWorld(true);
     const b2 = new THREE.Box3().setFromObject(model);
     model.position.y -= b2.min.y;
+    model.traverse((c) => { c.userData.isCat = true; });
     catFallback.visible = false;
+    catModel = model;
     catGroup.add(model);
     if (gltf.animations && gltf.animations.length > 0) {
       const mx = new THREE.AnimationMixer(model);
-      mx.clipAction(gltf.animations[0]).play();
+      catAction = mx.clipAction(gltf.animations[0]);
+      catAction.play();
+      catAction.paused = catState.sitting; // starts peacefully sitting!
       mixers.push(mx);
     }
-    onProgress?.('Animatsiyali mushuk yuklandi!');
+    onProgress?.('Mushuk tayyor! Ustiga bosib o‘tirg‘izing / turg‘izing 🐱');
   }, undefined, () => {});
 
   // =========================================================================
@@ -806,14 +848,21 @@ export function buildAttractions(scene, world, onProgress) {
       cw.group.position.y = Math.sin(time * 1.6 + cw.phase) * 0.02;
     }
 
-    // 4. Roam animated Cat peacefully in a cozy loop around the Town Square!
-    const catAng = time * 0.24;
-    const cx = -18 + Math.cos(catAng) * 5.2;
-    const cz = -24 + Math.sin(catAng * 2) * 2.4;
-    const dx = -Math.sin(catAng) * 5.2 * 0.24;
-    const dz = Math.cos(catAng * 2) * 2.4 * 0.48;
-    catGroup.position.set(cx, 0, cz);
-    catGroup.rotation.y = Math.atan2(dx, dz) - Math.PI / 2;
+    // 4. Stationary Cat realistic Sit ↔ Stand transition & breathing!
+    const targetStand = catState.sitting ? 0.0 : 1.0;
+    catState.standAnim = THREE.MathUtils.damp(catState.standAnim, targetStand, 7.5, dt);
+    const s = catState.standAnim;
+    const breathe = Math.sin(time * 2.4) * 0.014;
+    if (catModel) {
+      // Smoothly crouch down when sitting, rise tall & alert when standing!
+      catModel.scale.y = catModel.scale.x * (0.76 + 0.24 * s + breathe);
+      catModel.position.y = -0.02 * (1 - s);
+      catGroup.rotation.z = -0.06 * (1 - s);
+    } else {
+      catFallback.scale.y = 0.72 + 0.28 * s + breathe;
+      catFallback.position.y = -0.04 * (1 - s);
+      catFallback.rotation.z = -0.14 * (1 - s);
+    }
 
     // 5. Snowman loose-part physics (gravity, snow bounce, friction, gentle wobble!)
     for (const sm of snowmen) {
@@ -890,6 +939,10 @@ export function buildAttractions(scene, world, onProgress) {
     wheelHub,
     snowmen,
     scatterSnowman,
+    catGroup,
+    catHitbox,
+    catState,
+    toggleCatPose,
     updateAttractions,
   };
 }

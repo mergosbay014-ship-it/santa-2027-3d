@@ -523,6 +523,86 @@ function deliverGiftToHouse(house) {
   }
 }
 
+// === Physically Dropped Gifts (can be tossed with R and picked back up!) ===
+const droppedGifts = [];
+
+function dropHeldItem() {
+  const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw)).normalize();
+  if (player.heldGift) {
+    const giftRef = player.heldGift.giftRef;
+    const mesh = entities.makeHeldGiftClone(giftRef);
+    mesh.position.copy(player.pos).addScaledVector(fwd, 0.9);
+    mesh.position.y += 1.25;
+    mesh.rotation.y = player.yaw;
+    const dropIdx = droppedGifts.length;
+    mesh.traverse((c) => { if (c.isMesh) c.userData.droppedGiftIdx = dropIdx; });
+    scene.add(mesh);
+    droppedGifts.push({
+      giftRef,
+      mesh,
+      vel: fwd.clone().multiplyScalar(4.8).add(new THREE.Vector3(0, 2.8, 0)).addScaledVector(player.vel, 0.35),
+      angVel: new THREE.Vector3((Math.random() - 0.5) * 3.2, (Math.random() - 0.5) * 2.5, (Math.random() - 0.5) * 3.2),
+      active: true,
+      settled: false,
+    });
+    entities.thirdPersonGiftMount.clear();
+    fpHands.userData.giftMount.clear();
+    player.heldGift = null;
+    audio.playDropItem();
+    showToast('Sovg‘a tashlandi! Qayta olish uchun ustiga bosing (R) 🎁', 2200);
+    updateHUD();
+    return true;
+  }
+  if (player.heldSnowmanHead) {
+    const sm = player.heldSnowmanHead;
+    sm.headHeld = false;
+    sm.headStacked = false;
+    sm.vels.head.copy(fwd).multiplyScalar(5.0).add(new THREE.Vector3(0, 3.2, 0)).addScaledVector(player.vel, 0.35);
+    sm.angVels.head.set((Math.random() - 0.5) * 5, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 5);
+    player.heldSnowmanHead = null;
+    audio.playDropItem();
+    showToast('Qor odam boshi tashlandi! (R) ⛄', 1800);
+    updateHUD();
+    return true;
+  }
+  if (player.holdingSnowball) {
+    player.holdingSnowball = false;
+    fpHands.userData.fpSnowBall.visible = false;
+    const ball = new THREE.Mesh(snowballGeo, snowballMat);
+    ball.position.copy(player.pos).addScaledVector(fwd, 0.8);
+    ball.position.y += 1.15;
+    scene.add(ball);
+    snowballs.push({
+      mesh: ball,
+      vel: fwd.clone().multiplyScalar(4.2).add(new THREE.Vector3(0, 1.5, 0)),
+      life: 2.5,
+    });
+    audio.playDropItem();
+    showToast('Qor tashlandi! (R) ❄️', 1500);
+    updateHUD();
+    return true;
+  }
+  return false;
+}
+
+function tryRaycastCat(clientX, clientY) {
+  if (isPointerLocked) {
+    _ndc.set(0, 0);
+  } else {
+    _ndc.x = (clientX / window.innerWidth) * 2 - 1;
+    _ndc.y = -(clientY / window.innerHeight) * 2 + 1;
+  }
+  raycaster.setFromCamera(_ndc, camera);
+  const hits = raycaster.intersectObject(attractions.catGroup, true);
+  if (hits.length > 0 && hits[0].distance < 7.5) {
+    const standing = attractions.toggleCatPose();
+    audio.playCatMeow(standing);
+    showToast(standing ? '🐱 Mushuk o‘rnidan turdi!' : '🐱 Mushuk o‘tirdi!', 1800);
+    return true;
+  }
+  return false;
+}
+
 function tryRaycastGift(clientX, clientY) {
   if (player.heldGift) return false;
   if (isPointerLocked) {
@@ -532,6 +612,21 @@ function tryRaycastGift(clientX, clientY) {
     _ndc.y = -(clientY / window.innerHeight) * 2 + 1;
   }
   raycaster.setFromCamera(_ndc, camera);
+  // Check physically dropped gifts on the ground first!
+  const dropMeshes = droppedGifts.filter((d) => d.active).map((d) => d.mesh);
+  if (dropMeshes.length > 0) {
+    const dh = raycaster.intersectObjects(dropMeshes, true);
+    if (dh.length > 0 && dh[0].distance < 7.5) {
+      const di = dh[0].object.userData.droppedGiftIdx;
+      const dg = droppedGifts[di];
+      if (dg && dg.active) {
+        dg.active = false;
+        scene.remove(dg.mesh);
+        dg.giftRef.available = true;
+        return pickUpGift(dg.giftRef);
+      }
+    }
+  }
   const availMeshes = [];
   for (const g of entities.gifts) {
     if (g.available) availMeshes.push(g.mesh);
@@ -618,6 +713,11 @@ function resetAllDeliveriesForMission() {
       h.placedGift = null;
     }
   }
+  for (const dg of droppedGifts) {
+    if (dg.active) scene.remove(dg.mesh);
+    dg.active = false;
+  }
+  droppedGifts.length = 0;
   for (const g of entities.gifts) {
     g.available = true;
     g.mesh.visible = true;
@@ -762,6 +862,10 @@ window.addEventListener('keydown', (e) => {
     toggleCameraMode();
     return;
   }
+  if (code === 'KeyR' && !e.repeat && gameStarted) {
+    dropHeldItem();
+    return;
+  }
   if (code === 'KeyE' && !e.repeat && gameStarted) {
     // 1. Toggle Ferris wheel ride when riding or near boarding platform!
     if (player.ridingFerris) {
@@ -808,8 +912,10 @@ canvas.addEventListener('mousedown', (e) => {
   audio.init();
   if (e.button === 0) {
     leftMouseDown = true;
-    // Priority 1: left-click directly on a gift at the sleigh!
+    // Priority 1: left-click directly on a gift (sleigh or dropped on ground)!
     if (tryRaycastGift(e.clientX, e.clientY)) return;
+    // Priority 1.5: left-click directly on the stationary Cat to stand up / sit down!
+    if (tryRaycastCat(e.clientX, e.clientY)) return;
     // Priority 2: Place carried snowman head OR pick up loose snowman head!
     if (player.heldSnowmanHead) {
       const sm = player.heldSnowmanHead;
@@ -917,8 +1023,9 @@ if (isMobile) {
   touchLookZone.addEventListener('touchstart', (e) => {
     audio.init();
     const t = e.changedTouches[0];
-    // Allow direct tap on a gift on mobile too!
+    // Allow direct tap on a gift or Cat on mobile too!
     if (tryRaycastGift(t.clientX, t.clientY)) return;
+    if (tryRaycastCat(t.clientX, t.clientY)) return;
     lookTouchId = t.identifier;
     lookLastX = t.clientX;
     lookLastY = t.clientY;
@@ -1259,6 +1366,11 @@ function animate(now) {
         player.placeProgress = Math.max(0, player.placeProgress - dt * 2.5);
         ringFrac = player.placeProgress;
       }
+    } else if (!handledSnowmanPrompt && Math.hypot(player.pos.x - attractions.catGroup.position.x, player.pos.z - attractions.catGroup.position.z) < 3.6) {
+      showPrompt = true;
+      promptText.textContent = attractions.catState.sitting
+        ? '🐱 Chap tugma: Mushukni turg‘izish'
+        : '🐱 Chap tugma: Mushukni o‘tirg‘izish';
     } else if (!handledSnowmanPrompt && dFerris < 6.2 && !player.heldGift && !player.heldSnowmanHead) {
       showPrompt = true;
       promptText.textContent = '🎡 E — Charxpalakka chiqish';
@@ -1441,6 +1553,35 @@ function animate(now) {
     mp.setY(i, my);
   }
   mp.needsUpdate = true;
+
+  // === Update Physically Dropped Gifts (gravity + bounce + snow rest!) ===
+  for (const dg of droppedGifts) {
+    if (!dg.active || dg.settled) continue;
+    dg.vel.y -= 14.5 * dt;
+    dg.mesh.position.addScaledVector(dg.vel, dt);
+    const gh = isOnPondIce(dg.mesh.position.x, dg.mesh.position.z)
+      ? 0.04
+      : getTerrainHeight(dg.mesh.position.x, dg.mesh.position.z);
+    if (dg.mesh.position.y <= gh) {
+      dg.mesh.position.y = gh;
+      if (Math.abs(dg.vel.y) > 1.2) {
+        dg.vel.y *= -0.28;
+        dg.vel.x *= 0.55;
+        dg.vel.z *= 0.55;
+        audio.playDropItem();
+        spawnSoftPuff(dg.mesh.position.clone().add(new THREE.Vector3(0, 0.12, 0)), 0xe8f3ff, 0.4, 0.6, 0.45);
+      } else {
+        dg.vel.set(0, 0, 0);
+        dg.mesh.rotation.x = 0;
+        dg.mesh.rotation.z = 0;
+        dg.settled = true;
+      }
+    } else {
+      dg.mesh.rotation.x += dg.angVel.x * dt;
+      dg.mesh.rotation.y += dg.angVel.y * dt;
+      dg.mesh.rotation.z += dg.angVel.z * dt;
+    }
+  }
 
   // === Update Snowballs & Real Shatter Physics ===
   for (let i = snowballs.length - 1; i >= 0; i--) {
