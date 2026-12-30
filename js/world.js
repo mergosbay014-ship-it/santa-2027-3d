@@ -752,8 +752,8 @@ export function buildWorld(scene) {
     return g;
   }
 
-  // Grand Central Town Square Christmas Tree (Hero centerpiece near Santa spawn!)
-  createRealisticPineTree(-22, -22, 1.25, true, true);
+  // Grand Central Town Square Christmas Tree (right beside the Big Ben Clock Tower at (-24, -20)!)
+  createRealisticPineTree(-14, -20, 1.15, true, true);
 
   // === 8. Exactly 21 Unique Realistic Houses + Outdoor Archana Beside Each ===
   const houses = [];
@@ -1169,9 +1169,7 @@ export function buildWorld(scene) {
     scene.add(g);
     colliders.push({ x, z, r: 0.65 });
   }
-  createSnowman(-14, -14, -0.7);
-  createSnowman(12, -26, -0.4);
-  createSnowman(72, -18, 1.2);
+  // Keep town square snowmen in attractions.js (interactive scatter + rebuild!)
   createSnowman(-28, 28, 0.6);
 
   // Festive town archway across main road

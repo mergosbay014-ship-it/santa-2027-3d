@@ -878,9 +878,57 @@ export function createEntities(scene, world, onProgress) {
       (e) => console.warn(`${targetName} FBX fallback kept:`, e)
     );
   }
-  // Load lightweight real Chevrolet Malibu (2.5 MB) for instant smooth browser loading!
-  // (22 MB BMW FBX skipped by default to avoid browser freeze/stutter; sleek sculpted clearcoat sedans used instead.)
+  // Load lightweight real Chevrolet Malibu (2.5 MB) + low-poly-cars pack (cars.fbx 222 KB!)
   tryLoadRealCar('assets/cars/malibu/FINAL_MODEL_16.fbx', 'malibu', 4.8);
+
+  // Also load user's new low-poly-cars.zip (cars.fbx + tex.png + tex_NRM.png) onto sedan slots!
+  loader.load(
+    'assets/cars_low/cars.fbx',
+    (pack) => {
+      const lowTex = loadTex('assets/cars_low/tex.png', true);
+      const lowNrm = loadTex('assets/cars_low/tex_NRM.png', false);
+      const mat = new THREE.MeshStandardMaterial({
+        map: lowTex,
+        normalMap: lowNrm,
+        roughness: 0.35,
+        metalness: 0.45,
+      });
+      // Extract individual car meshes if multiple cars exist in the pack
+      const candidates = [];
+      pack.traverse((c) => {
+        if (c.isMesh && c.geometry) {
+          c.updateWorldMatrix(true, false);
+          const bb = new THREE.Box3().setFromObject(c);
+          const s = bb.getSize(new THREE.Vector3());
+          if (Math.max(s.x, s.z) > 0.2 && s.y > 0.1) candidates.push(c);
+        }
+      });
+      const sedanCars = cars.filter((car) => car.name === 'sedan' || car.name === 'bmw');
+      if (candidates.length > 0 && sedanCars.length > 0) {
+        sedanCars.forEach((car, idx) => {
+          const picked = candidates[idx % candidates.length];
+          const mesh = new THREE.Mesh(picked.geometry.clone(), mat);
+          const box = new THREE.Box3().setFromObject(mesh);
+          const sz = box.getSize(new THREE.Vector3());
+          const scale = 4.6 / Math.max(sz.x, sz.z, 0.001);
+          mesh.scale.setScalar(scale);
+          if (sz.x > sz.z) mesh.rotation.y = Math.PI / 2;
+          mesh.updateMatrixWorld(true);
+          const b2 = new THREE.Box3().setFromObject(mesh);
+          const c2 = b2.getCenter(new THREE.Vector3());
+          mesh.position.x -= c2.x;
+          mesh.position.z -= c2.z;
+          mesh.position.y -= b2.min.y;
+          car.fallback.visible = false;
+          car.root.add(mesh);
+          car.fbxLoaded = true;
+        });
+        onProgress?.('Yangi 3D mashinalar yuklandi!');
+      }
+    },
+    undefined,
+    (e) => console.warn('cars.fbx fallback kept:', e)
+  );
 
   // Update reindeer subtle life animation + cars strict traffic light AI
   const _a = new THREE.Vector3();

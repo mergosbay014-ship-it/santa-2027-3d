@@ -18,6 +18,7 @@ import { MotionBlurShader, ColorGradeShader } from './shaders.js';
 import { SoundEngine } from './audio.js';
 import { buildWorld, getTerrainHeight, isOnPondIce } from './world.js';
 import { createEntities, buildFirstPersonHands } from './entities.js';
+import { buildAttractions } from './attractions.js';
 
 // === Device Detection (Mobile controls shown ONLY on touch devices!) ===
 const isMobile = (
@@ -41,6 +42,15 @@ const camBtn = document.getElementById('cam-btn');
 const camLabel = document.getElementById('cam-label');
 const qualBtn = document.getElementById('qual-btn');
 const qualLabel = document.getElementById('qual-label');
+const missionBtn = document.getElementById('mission-btn');
+const missionLabel = document.getElementById('mission-label');
+const missionTimerPill = document.getElementById('mission-timer-pill');
+const missionClockEl = document.getElementById('mission-clock');
+const finaleCloseBtn = document.getElementById('finale-close-btn');
+const finaleContinueBtn = document.getElementById('finale-continue-btn');
+const finaleBadge = document.getElementById('finale-badge');
+const finaleTitle = document.getElementById('finale-title');
+const finaleDesc = document.getElementById('finale-desc');
 const musicBtn = document.getElementById('music-btn');
 const helpBtn = document.getElementById('help-btn');
 const pcHelp = document.getElementById('pc-help');
@@ -156,6 +166,11 @@ loadStatus.textContent = 'Santa, 4 ta bug‘u, chang‘i va mashinalar yuklanmoq
 const entities = createEntities(scene, world, (msg) => {
   loadStatus.textContent = msg;
 });
+loadBar.style.width = '88%';
+loadStatus.textContent = 'Soatli minora, charxpalak, hayvonlar va qor odamlar yuklanmoqda…';
+const attractions = buildAttractions(scene, world, (msg) => {
+  loadStatus.textContent = msg;
+});
 loadBar.style.width = '100%';
 setTimeout(() => {
   loadStatus.textContent = 'Tayyor! Boshlash uchun tugmani bosing ✨';
@@ -178,12 +193,18 @@ for (let i = 0; i < snowCount; i++) {
 }
 const snowGeo = new THREE.BufferGeometry();
 snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
-const snowSpriteTex = createGlowSpriteTexture('rgba(255,255,255,0.95)', 'rgba(220,240,255,0)');
+// Load user's REAL realistic snowflake sprite from snow-fx-test.zip (Snow.png)!
+const fallbackSnowTex = createGlowSpriteTexture('rgba(255,255,255,0.95)', 'rgba(220,240,255,0)');
+const snowFxTex = new THREE.TextureLoader().load('assets/snowfx/Snow.png', (t) => {
+  snowParticles.material.map = t;
+  snowParticles.material.needsUpdate = true;
+});
+void snowFxTex;
 const snowParticles = new THREE.Points(snowGeo, new THREE.PointsMaterial({
-  map: snowSpriteTex,
-  size: 0.34,
+  map: fallbackSnowTex,
+  size: 0.44,
   transparent: true,
-  opacity: 0.86,
+  opacity: 0.9,
   depthWrite: false,
   blending: THREE.AdditiveBlending,
 }));
@@ -319,6 +340,9 @@ const player = {
   stepAccum: 0,
   leftFootNext: true,
   heldGift: null,      // { id, meshClone, giftRef }
+  heldSnowmanHead: null, // snowman object whose head Santa is carrying!
+  ridingFerris: false,
+  ferrisGondolaIdx: 0,
   holdingSnowball: false,
   scoopProgress: 0,
   placeProgress: 0,
@@ -331,6 +355,13 @@ const player = {
   breathTimer: 0,
   throwCooldown: 0,
 };
+
+// === 7-Minute Mission State ===
+let missionActive = false;
+let missionTimeLeft = 420; // 7 minutes = 420s
+let missionCompleted = false;
+let leftMouseDown = false;
+let snowmanScatterHold = 0;
 
 let gameStarted = false;
 let lastFrameTime = performance.now();
@@ -487,7 +518,8 @@ function deliverGiftToHouse(house) {
   updateHUD();
 
   if (player.deliveredCount >= 21) {
-    trigger2027Finale();
+    if (missionActive) missionCompleted = true;
+    trigger2027Finale(false);
   }
 }
 
@@ -543,19 +575,87 @@ function throwSnowball() {
   updateHUD();
 }
 
-function trigger2027Finale() {
-  finaleActive = true;
+function trigger2027Finale(isTimeout = false) {
+  finaleActive = !isTimeout;
+  missionActive = false;
+  missionTimerPill.classList.add('hidden');
+  missionBtn.classList.remove('active');
+  missionLabel.textContent = 'Missiya';
   document.exitPointerLock?.();
-  audio.playGrand2027Fanfare();
-  for (let i = 0; i < 6; i++) setTimeout(launchFirework, i * 380);
-  spawnConfettiBurst();
+
   const mins = String(Math.floor(elapsedGame / 60)).padStart(2, '0');
   const secs = String(Math.floor(elapsedGame % 60)).padStart(2, '0');
-  document.getElementById('stat-gifts').textContent = '21/21';
+  document.getElementById('stat-gifts').textContent = `${player.deliveredCount}/21`;
   document.getElementById('stat-cookies').textContent = `${player.cookies}`;
   document.getElementById('stat-time').textContent = `${mins}:${secs}`;
   document.getElementById('stat-snow').textContent = `${player.snowballsThrown}`;
-  setTimeout(() => finaleScreen.classList.remove('hidden'), 1400);
+
+  if (isTimeout) {
+    finaleBadge.textContent = '⏱ VAQT TUGADI';
+    finaleTitle.innerHTML = '7 daqiqa tugadi!';
+    finaleDesc.textContent = `Siz ${player.deliveredCount}/21 ta uyga sovg‘a yetkazdingiz. X ni bosib o‘ynashni davom eting yoki missiyani qayta boshlang!`;
+    finaleScreen.classList.remove('hidden');
+    return;
+  }
+
+  finaleBadge.textContent = missionCompleted ? '🏆 7 DAQIQALIK MISSIYA BAJARILDI!' : '✦ 2027 ✦';
+  finaleTitle.innerHTML = 'Yangi 2027-Yil Bilan<br />Tabriklaymiz!';
+  finaleDesc.textContent = missionCompleted
+    ? 'Qoyil! Siz 7 daqiqa ichida barcha 21 ta uyga sovg‘alarni yetkazib berdingiz! Yangi 2027-yilingiz muborak va baxtli bo‘lsin!'
+    : 'Qorbobo barcha 21 ta uyga sovg‘alarni muvaffaqiyatli yetkazib berdi! Qalbingiz qor kabi pok, uyingiz chiroqlar kabi iliq va yilingiz mo‘jizalarga boy bo‘lsin!';
+
+  audio.playGrand2027Fanfare();
+  for (let i = 0; i < 6; i++) setTimeout(launchFirework, i * 380);
+  spawnConfettiBurst();
+  setTimeout(() => finaleScreen.classList.remove('hidden'), 1100);
+}
+
+function resetAllDeliveriesForMission() {
+  for (const h of world.houses) {
+    h.delivered = false;
+    if (h.placedGift) {
+      scene.remove(h.placedGift);
+      h.placedGift = null;
+    }
+  }
+  for (const g of entities.gifts) {
+    g.available = true;
+    g.mesh.visible = true;
+  }
+  entities.updateSackScale();
+  if (player.heldGift) {
+    entities.thirdPersonGiftMount.clear();
+    fpHands.userData.giftMount.clear();
+    player.heldGift = null;
+  }
+  player.deliveredCount = 0;
+  player.cookies = 0;
+  player.startTime = performance.now();
+  elapsedGame = 0;
+  finaleActive = false;
+  updateHUD();
+}
+
+function startSevenMinuteMission() {
+  audio.init();
+  if (missionActive) {
+    // Cancel active mission cleanly
+    missionActive = false;
+    missionTimerPill.classList.add('hidden');
+    missionBtn.classList.remove('active');
+    missionLabel.textContent = 'Missiya';
+    showToast('Missiya to‘xtatildi', 1500);
+    return;
+  }
+  resetAllDeliveriesForMission();
+  missionActive = true;
+  missionCompleted = false;
+  missionTimeLeft = 420; // 7:00
+  missionTimerPill.classList.remove('hidden', 'urgent');
+  missionBtn.classList.add('active');
+  missionLabel.textContent = '07:00';
+  finaleScreen.classList.add('hidden');
+  showToast('🎯 Missiya: 7 daqiqa ichida barcha 21 ta uyga sovg‘alarni yetkazing!', 4200);
 }
 
 // === Event Listeners ===
@@ -579,6 +679,14 @@ startBtn.addEventListener('click', () => {
 replayBtn.addEventListener('click', () => {
   window.location.reload();
 });
+missionBtn.addEventListener('click', startSevenMinuteMission);
+const closeFinaleModal = () => {
+  finaleScreen.classList.add('hidden');
+  finaleActive = false;
+  showToast('O‘yin davom etmoqda! Qishloqni bemalol aylanishingiz mumkin 🎄', 2200);
+};
+finaleCloseBtn.addEventListener('click', closeFinaleModal);
+finaleContinueBtn.addEventListener('click', closeFinaleModal);
 
 camBtn.addEventListener('click', () => { audio.init(); toggleCameraMode(); });
 
@@ -654,6 +762,38 @@ window.addEventListener('keydown', (e) => {
     toggleCameraMode();
     return;
   }
+  if (code === 'KeyE' && !e.repeat && gameStarted) {
+    // 1. Toggle Ferris wheel ride when riding or near boarding platform!
+    if (player.ridingFerris) {
+      player.ridingFerris = false;
+      player.pos.copy(attractions.ferrisBoardPos);
+      player.pos.y = 0.2;
+      showToast('Charxpalakdan tushdingiz!', 1600);
+      return;
+    }
+    const dFerris = Math.hypot(player.pos.x - attractions.ferrisBoardPos.x, player.pos.z - attractions.ferrisBoardPos.z);
+    if (dFerris < 6.2 && !player.heldGift && !player.heldSnowmanHead) {
+      player.ridingFerris = true;
+      player.ferrisGondolaIdx = 0;
+      showToast('Charxpalakdasiz! Tushish uchun yana E bosing 🎡', 2600);
+      return;
+    }
+    // 2. Place carried snowman head onto stacked body!
+    if (player.heldSnowmanHead) {
+      const sm = player.heldSnowmanHead;
+      if (sm.middleStacked && Math.hypot(player.pos.x - sm.bottom.position.x, player.pos.z - sm.bottom.position.z) < 4.2) {
+        sm.headHeld = false;
+        sm.headStacked = true;
+        sm.scattered = false;
+        sm.completedPulse = 1.0;
+        player.heldSnowmanHead = null;
+        audio.playDeliverGift();
+        spawnSnowBurst(sm.head.position.clone(), 16, 3.2);
+        showToast('Qor odam qayta yig‘ildi! ⛄✨', 2600);
+        return;
+      }
+    }
+  }
   keys[code] = true;
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -667,9 +807,36 @@ canvas.addEventListener('mousedown', (e) => {
   if (!gameStarted || isMobile) return;
   audio.init();
   if (e.button === 0) {
+    leftMouseDown = true;
     // Priority 1: left-click directly on a gift at the sleigh!
     if (tryRaycastGift(e.clientX, e.clientY)) return;
-    // Priority 2: throw snowball if holding one!
+    // Priority 2: Place carried snowman head OR pick up loose snowman head!
+    if (player.heldSnowmanHead) {
+      const sm = player.heldSnowmanHead;
+      if (sm.middleStacked && Math.hypot(player.pos.x - sm.bottom.position.x, player.pos.z - sm.bottom.position.z) < 4.8) {
+        sm.headHeld = false;
+        sm.headStacked = true;
+        sm.scattered = false;
+        sm.completedPulse = 1.0;
+        player.heldSnowmanHead = null;
+        audio.playDeliverGift();
+        spawnSnowBurst(sm.head.position.clone(), 16, 3.2);
+        showToast('Qor odam qayta yig‘ildi! ⛄✨', 2600);
+        return;
+      }
+    } else if (!player.heldGift) {
+      // Pick up a loose snowman head by clicking it!
+      for (const sm of attractions.snowmen) {
+        if (!sm.headStacked && !sm.headHeld && player.pos.distanceTo(sm.head.position) < 4.2) {
+          sm.headHeld = true;
+          player.heldSnowmanHead = sm;
+          audio.playSnowScoop();
+          showToast('Bosh qismi olindi! Tana ustiga olib borib bosing yoki E bosing ⛄', 2600);
+          return;
+        }
+      }
+    }
+    // Priority 3: throw snowball if holding one!
     if (player.holdingSnowball && !player.heldGift) {
       throwSnowball();
       return;
@@ -684,7 +851,11 @@ canvas.addEventListener('mousedown', (e) => {
   }
 });
 
-window.addEventListener('mouseup', () => { isDraggingLook = false; });
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 0) leftMouseDown = false;
+  snowmanScatterHold = 0;
+  isDraggingLook = false;
+});
 
 window.addEventListener('mousemove', (e) => {
   if (!gameStarted || isMobile) return;
@@ -848,14 +1019,65 @@ function animate(now) {
   lastFrameTime = now;
   const time = now * 0.001;
 
-  // World & Traffic Lights & Cars always animate beautifully even behind the welcome screen!
+  // World, Attractions (Big Ben, Ferris Wheel, Animals, Cat, Snowmen), Traffic Lights & Cars always animate!
   const trafficState = world.getTrafficState(time);
   world.updateWorld(time, dt, Boolean(player.heldGift), player.pos);
   entities.updateEntities(time, dt, trafficState);
+  attractions.updateAttractions(time, dt);
 
   if (gameStarted) {
     if (!finaleActive) elapsedGame = (now - player.startTime) / 1000;
     if (player.throwCooldown > 0) player.throwCooldown -= dt;
+
+    // 7-Minute Mission Countdown Update
+    if (missionActive) {
+      missionTimeLeft = Math.max(0, missionTimeLeft - dt);
+      const mm = String(Math.floor(missionTimeLeft / 60)).padStart(2, '0');
+      const ss = String(Math.floor(missionTimeLeft % 60)).padStart(2, '0');
+      missionClockEl.textContent = `${mm}:${ss}`;
+      missionLabel.textContent = `${mm}:${ss}`;
+      missionTimerPill.classList.toggle('urgent', missionTimeLeft <= 60);
+      if (missionTimeLeft <= 0) {
+        trigger2027Finale(true);
+      }
+    }
+
+    // If riding the Ferris Wheel, seat Santa smoothly inside gondola cabin!
+    if (player.ridingFerris) {
+      const gondola = attractions.gondolas[player.ferrisGondolaIdx];
+      const gp = new THREE.Vector3();
+      gondola.getWorldPosition(gp);
+      player.pos.set(gp.x, gp.y - 1.55, gp.z);
+      entities.santaRoot.position.copy(player.pos);
+      entities.santaRoot.rotation.y = player.yaw + Math.PI;
+      if (player.thirdPerson) {
+        entities.santaRoot.visible = true;
+        fpHands.visible = false;
+        const dist = 5.6;
+        _camTarget.set(player.pos.x, player.pos.y + 1.4, player.pos.z);
+        _camDesired.set(
+          _camTarget.x + Math.sin(player.yaw) * Math.cos(player.pitch) * dist,
+          _camTarget.y - Math.sin(player.pitch) * dist + 0.6,
+          _camTarget.z + Math.cos(player.yaw) * Math.cos(player.pitch) * dist
+        );
+        camera.position.lerp(_camDesired, 1 - Math.exp(-10 * dt));
+        camera.lookAt(_camTarget);
+      } else {
+        entities.santaRoot.visible = false;
+        fpHands.visible = false;
+        camera.position.set(player.pos.x, player.pos.y + 1.68, player.pos.z);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.y = player.yaw;
+        camera.rotation.x = player.pitch;
+        camera.rotation.z = 0;
+      }
+      actionPrompt.classList.remove('hidden');
+      promptText.textContent = '🎡 Charxpalak — E: Tushish';
+      ringFg.style.strokeDashoffset = '0';
+      if (qualityMode === 'fast') renderer.render(scene, camera);
+      else composer.render();
+      return;
+    }
 
     // 1. Movement Input
     let moveF = 0, moveR = 0;
@@ -925,13 +1147,101 @@ function animate(now) {
       spawnSoftPuff(mouth, 0xeaf4ff, 0.24, 0.32, 1.2);
     }
 
-    // 4. Interaction Prompts: Deliver Gift (Hold E) & Scoop Snowball (Hold F)
+    // 4. Interaction Prompts: Deliver Gift (Hold E), Snowman Scatter/Roll/Rebuild, Ferris Wheel, Scoop Snow (Hold F)
     const nearHouse = player.heldGift ? findNearestUndeliveredHouse(4.6) : null;
     const holdE = Boolean(keys.KeyE || mobPlaceHeld);
     const holdF = Boolean(keys.KeyF || mobScoopHeld);
 
+    // Snowman Head Carry position synced directly to Santa's hands!
+    if (player.heldSnowmanHead) {
+      const hPos = player.pos.clone().add(new THREE.Vector3(-Math.sin(player.yaw) * 0.72, 1.32, -Math.cos(player.yaw) * 0.72));
+      player.heldSnowmanHead.head.position.lerp(hPos, 1 - Math.exp(-16 * dt));
+      player.heldSnowmanHead.head.rotation.set(0, player.yaw + Math.PI, 0);
+    }
+
     let showPrompt = false;
     let ringFrac = 0;
+
+    // Check Ferris Wheel proximity prompt
+    const dFerris = Math.hypot(player.pos.x - attractions.ferrisBoardPos.x, player.pos.z - attractions.ferrisBoardPos.z);
+    // Check Snowman scatter (Hold Left Click on assembled snowman) & Rolling (Hold E + WASD on bottom/middle!)
+    let handledSnowmanPrompt = false;
+    for (const sm of attractions.snowmen) {
+      const dBot = Math.hypot(player.pos.x - sm.bottom.position.x, player.pos.z - sm.bottom.position.z);
+      const dMid = Math.hypot(player.pos.x - sm.middle.position.x, player.pos.z - sm.middle.position.z);
+      const dHead = Math.hypot(player.pos.x - sm.head.position.x, player.pos.z - sm.head.position.z);
+
+      // Hold Left Mouse near assembled snowman to POP/SCATTER parts!
+      if (!player.heldGift && !player.heldSnowmanHead && (sm.middleStacked || sm.headStacked) && dBot < 3.8) {
+        if (leftMouseDown && !player.holdingSnowball) {
+          snowmanScatterHold += dt;
+          showPrompt = true;
+          promptText.textContent = 'Qor odamni sochish…';
+          ringFrac = Math.min(1, snowmanScatterHold / 0.55);
+          handledSnowmanPrompt = true;
+          if (snowmanScatterHold >= 0.55) {
+            snowmanScatterHold = 0;
+            attractions.scatterSnowman(sm);
+            spawnSnowBurst(sm.middle.position.clone(), 28, 5.2);
+            audio.playSnowHit();
+            showToast('Qor odam sochildi! E + WASD bilan dumalatib qayta yig‘ing ⛄', 3200);
+          }
+          break;
+        } else if (!showPrompt && !nearHouse) {
+          showPrompt = true;
+          promptText.textContent = 'Chap tugmani ushlab: Qor odamni sochish';
+          handledSnowmanPrompt = true;
+        }
+      }
+
+      // Roll loose BOTTOM or MIDDLE snowball with Hold E + WASD!
+      if (!player.heldGift && !player.heldSnowmanHead && !handledSnowmanPrompt) {
+        if (!sm.middleStacked && dMid < 2.2) {
+          showPrompt = true;
+          promptText.textContent = 'E + WASD: O‘rta qismni yumalatish';
+          handledSnowmanPrompt = true;
+          if (holdE && inputLen > 0.05) {
+            sm.vels.middle.x = _wish.x * 3.8;
+            sm.vels.middle.z = _wish.z * 3.8;
+            sm.middle.position.x += _wish.x * 3.1 * dt;
+            sm.middle.position.z += _wish.z * 3.1 * dt;
+            sm.middle.rotation.x += _wish.z * 3.1 * dt / sm.middleR;
+            sm.middle.rotation.z -= _wish.x * 3.1 * dt / sm.middleR;
+            // Auto-stack onto bottom snowball when close!
+            if (Math.hypot(sm.middle.position.x - sm.bottom.position.x, sm.middle.position.z - sm.bottom.position.z) < 1.38) {
+              sm.middleStacked = true;
+              sm.vels.middle.set(0, 0, 0);
+              spawnSnowBurst(sm.bottom.position.clone().add(new THREE.Vector3(0, 0.85, 0)), 14, 2.8);
+              audio.playSnowScoop();
+              showToast('O‘rta qism o‘rnashdi! Endi boshini olib keling ⛄', 2600);
+            }
+          }
+          break;
+        }
+        if (dBot < 2.3 && !sm.headStacked) {
+          showPrompt = true;
+          promptText.textContent = 'E + WASD: Tagini yumalatish';
+          handledSnowmanPrompt = true;
+          if (holdE && inputLen > 0.05) {
+            sm.vels.bottom.x = _wish.x * 2.6;
+            sm.vels.bottom.z = _wish.z * 2.6;
+          }
+          break;
+        }
+        if (!sm.headStacked && !sm.headHeld && dHead < 2.4) {
+          showPrompt = true;
+          promptText.textContent = 'Chap tugma: Boshini ko‘tarish';
+          handledSnowmanPrompt = true;
+          break;
+        }
+      }
+      if (player.heldSnowmanHead === sm && sm.middleStacked && dBot < 4.2) {
+        showPrompt = true;
+        promptText.textContent = 'Chap tugma / E: Boshini qo‘yish';
+        handledSnowmanPrompt = true;
+        break;
+      }
+    }
 
     if (nearHouse && player.heldGift) {
       showPrompt = true;
@@ -949,7 +1259,10 @@ function animate(now) {
         player.placeProgress = Math.max(0, player.placeProgress - dt * 2.5);
         ringFrac = player.placeProgress;
       }
-    } else {
+    } else if (!handledSnowmanPrompt && dFerris < 6.2 && !player.heldGift && !player.heldSnowmanHead) {
+      showPrompt = true;
+      promptText.textContent = '🎡 E — Charxpalakka chiqish';
+    } else if (!handledSnowmanPrompt) {
       player.bending = false;
       player.placeProgress = Math.max(0, player.placeProgress - dt * 2.5);
 

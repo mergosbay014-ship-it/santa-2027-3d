@@ -56,11 +56,19 @@
         <span id="sleigh-left">Chang‘ida: 21</span>
       </div>
       <div class="hud-actions">
+        <button id="mission-btn" class="icon-btn mission-btn" title="7 daqiqalik missiya">🎯 <span id="mission-label">Missiya</span></button>
         <button id="qual-btn" class="icon-btn" title="Grafika sifati (Q)">⚡ <span id="qual-label">O‘rta</span></button>
         <button id="cam-btn" class="icon-btn" title="Kamera: 1/3-shaxs (N / Ctrl+N)">👁 <span id="cam-label">3-shaxs</span></button>
         <button id="music-btn" class="icon-btn" title="Musiqa (M)">🔊</button>
         <button id="help-btn" class="icon-btn pc-only" title="Boshqaruv (H)">?</button>
       </div>
+    </div>
+
+    <!-- Mission Countdown Pill (shown while 7-minute Mission is active!) -->
+    <div id="mission-timer-pill" class="mission-timer hidden">
+      <span>⏱</span>
+      <span id="mission-clock">07:00</span>
+      <span class="mission-sub">21 uy</span>
     </div>
 
     <!-- Subtle Floating Notification Toast -->
@@ -117,19 +125,23 @@
     </div>
   </div>
 
-  <!-- 2027 Grand Celebration Modal -->
+  <!-- 2027 Grand Celebration Modal (with X close button to keep playing!) -->
   <div id="finale-screen" class="hidden">
     <div class="glass-card finale-card">
-      <div class="finale-year">✦ 2027 ✦</div>
-      <h2>Yangi 2027-Yil Bilan<br />Tabriklaymiz!</h2>
-      <p>Qorbobo barcha 21 ta uyga sovg‘alarni muvaffaqiyatli yetkazib berdi! Qalbingiz qor kabi pok, uyingiz chiroqlar kabi iliq va yilingiz mo‘jizalarga boy bo‘lsin!</p>
+      <button id="finale-close-btn" class="modal-close" title="Yopish va o‘ynashni davom ettirish">✕</button>
+      <div class="finale-year" id="finale-badge">✦ 2027 ✦</div>
+      <h2 id="finale-title">Yangi 2027-Yil Bilan<br />Tabriklaymiz!</h2>
+      <p id="finale-desc">Qorbobo barcha 21 ta uyga sovg‘alarni muvaffaqiyatli yetkazib berdi! Qalbingiz qor kabi pok, uyingiz chiroqlar kabi iliq va yilingiz mo‘jizalarga boy bo‘lsin!</p>
       <div class="stats-row">
         <div class="stat"><b id="stat-gifts">21/21</b><span>Sovg‘alar</span></div>
         <div class="stat"><b id="stat-cookies">21</b><span>Pechenye</span></div>
         <div class="stat"><b id="stat-time">00:00</b><span>Vaqt</span></div>
         <div class="stat"><b id="stat-snow">0</b><span>Qor otilgan</span></div>
       </div>
-      <button id="replay-btn" class="primary-btn">YANA O‘YNASH</button>
+      <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+        <button id="finale-continue-btn" class="icon-btn" style="padding:14px 26px;font-size:14px;">O‘YINNI DAVOM ETTIRISH</button>
+        <button id="replay-btn" class="primary-btn">YANA O‘YNASH</button>
+      </div>
     </div>
   </div>
 
